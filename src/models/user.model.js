@@ -7,4 +7,5 @@ const schema = new mongoose.Schema({
   deletedAt: { type: Date, default: null, select: false },
   mockBatchId: { type: String, select: false, index: true }
 }, { timestamps: true, versionKey: false });
+schema.index({ deletedAt: 1, _id: 1 });
 export default mongoose.model('User', schema);

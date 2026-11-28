@@ -26,7 +26,7 @@ export function createShippingService(kind, repository, { users, orders } = {}) 
       if (data.priority === undefined) data.priority = 'NORMAL';
       if (!Object.values(ORDER_PRIORITIES).includes(data.priority)) throw new ValidationError('Prioridad inválida.');
       if (data.items === undefined) data.items = [];
-      if (!Array.isArray(data.items)) throw new ValidationError('items debe ser un array.');
+      if (!Array.isArray(data.items) || data.items.length > 100) throw new ValidationError('items debe ser un array de hasta 100 elementos.');
       data.items = data.items.map(item => {
         bodyFields(item, ['description','quantity']);
         if (!Number.isSafeInteger(item.quantity) || item.quantity < 1) throw new ValidationError('quantity debe ser un entero positivo.');

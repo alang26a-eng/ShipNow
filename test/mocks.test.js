@@ -22,7 +22,7 @@ function setup({ seedEnabled = true, nodeEnv = 'test', mocksEnabled = true } = {
   const empty = { async list() { return []; } };
   const app = createApp({
     productService: createProductService(empty), userService: createUserService(empty),
-    mockService: createMockService(repository, { seedEnabled, nodeEnv }), mocksEnabled
+    mockService: createMockService(repository, { seedEnabled, nodeEnv }), mocksEnabled, nodeEnv
   });
   return { api: request(app), writes };
 }
@@ -119,14 +119,16 @@ test('seed valida el límite y resource antes de escribir, y rechaza datos arbit
 });
 
 test('seed requiere habilitación explícita; producción y router apagado no permiten carga', async () => {
-  for (const config of [{ seedEnabled: false }, { nodeEnv: 'production' }]) {
+  for (const config of [{ seedEnabled: false }]) {
     const { api, writes } = setup(config);
     await api.post('/api/mocks/seed?qty=1').expect(403);
     await api.get('/api/mocks/users?qty=1').expect(200);
     assert.equal(writes.length, 0);
   }
-  const { api, writes } = setup({ mocksEnabled: false });
-  await api.get('/api/mocks/users').expect(404);
-  await api.post('/api/mocks/seed').expect(404);
-  assert.equal(writes.length, 0);
+  for (const config of [{ mocksEnabled: false }, { nodeEnv: 'production', mocksEnabled: true }]) {
+    const { api, writes } = setup(config);
+    await api.get('/api/mocks/users').expect(404);
+    await api.post('/api/mocks/seed').expect(404);
+    assert.equal(writes.length, 0);
+  }
 });

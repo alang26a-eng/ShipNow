@@ -2,7 +2,11 @@ import dotenv from 'dotenv';
 import { fileURLToPath } from 'node:url';
 
 export function getLoggingConfig(source = process.env) {
-  return { nodeEnv: source.NODE_ENV ?? 'development', logDir: source.LOG_DIR || 'logs' };
+  const nodeEnv = source.NODE_ENV ?? 'development';
+  return { nodeEnv, logDir: source.LOG_DIR || 'logs',
+    level: ['fatal', 'error', 'warning', 'info', 'http', 'debug'].includes(source.LOG_LEVEL)
+      ? source.LOG_LEVEL : (nodeEnv === 'production' ? 'info' : 'debug'),
+    fileEnabled: source.LOG_FILE_ENABLED === undefined ? nodeEnv === 'development' : source.LOG_FILE_ENABLED === 'true' };
 }
 
 export function validateEnv(source) {
@@ -15,7 +19,9 @@ export function validateEnv(source) {
     throw new Error('Configuración inválida: MONGODB_URI debe ser una URI MongoDB válida.');
   if (!['development', 'test', 'production'].includes(source.NODE_ENV))
     throw new Error('Configuración inválida: NODE_ENV debe ser development, test o production.');
-  for (const key of ['MOCKS_ENABLED', 'MOCK_SEED_ENABLED', 'LOGGER_TEST_ENABLED']) {
+  if (source.LOG_LEVEL !== undefined && !['fatal', 'error', 'warning', 'info', 'http', 'debug'].includes(source.LOG_LEVEL))
+    throw new Error('Configuración inválida: LOG_LEVEL debe ser fatal, error, warning, info, http o debug.');
+  for (const key of ['MOCKS_ENABLED', 'MOCK_SEED_ENABLED', 'LOGGER_TEST_ENABLED', 'LOG_FILE_ENABLED']) {
     if (source[key] !== undefined && !['true', 'false'].includes(source[key]))
       throw new Error(`Configuración inválida: ${key} debe ser true o false.`);
   }

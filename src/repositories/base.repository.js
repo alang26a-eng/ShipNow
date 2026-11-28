@@ -9,7 +9,7 @@ export function createRepository(model, projection) {
     }
   }
   return {
-    list: ({ page, limit }, filters = {}) => execute(() => model.find({ ...filters, deletedAt: null })
+    list: ({ page, limit }, filters = {}) => execute(() => model.find({ ...filters, deletedAt: null }, null, { maxTimeMS: 5000 })
       .select(projection).sort({ _id: 1 }).skip((page - 1) * limit).limit(limit).lean()),
     findById: id => execute(() => model.findOne({ _id: id, deletedAt: null }).select(projection).lean()),
     create: data => execute(async () => {
@@ -18,10 +18,10 @@ export function createRepository(model, projection) {
         .map(key => [key, document[key]]));
     }),
     update: (id, data) => execute(() => model.findOneAndUpdate(
-      { _id: id, deletedAt: null }, { $set: data }, { new: true, runValidators: true }
+      { _id: id, deletedAt: null }, { $set: data }, { returnDocument: 'after', runValidators: true }
     ).select(projection).lean()),
     remove: id => execute(() => model.findOneAndUpdate(
-      { _id: id, deletedAt: null }, { $set: { deletedAt: new Date() } }, { new: true }
+      { _id: id, deletedAt: null }, { $set: { deletedAt: new Date() } }, { returnDocument: 'after' }
     ).select(projection).lean())
   };
 }
