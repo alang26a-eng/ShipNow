@@ -2,8 +2,9 @@ import { assertId, bodyFields, text, pagination } from '../utils/validation.js';
 import { AppError } from '../utils/app-error.js';
 import { ValidationError, InvalidStatusError } from '../errors/domain-errors.js';
 import { ORDER_STATUSES, ORDER_PRIORITIES, DELIVERY_STATUSES, DRIVER_REQUIRED_STATUSES } from '../constants/index.js';
+import logger from '../config/logger.js';
 
-export function createShippingService(kind, repository, { users, orders } = {}) {
+export function createShippingService(kind, repository, { users, orders, deliveries, log = logger } = {}) {
   const isOrder = kind === 'order';
   const statuses = Object.values(isOrder ? ORDER_STATUSES : DELIVERY_STATUSES);
   const allowed = isOrder ? ['user','description','pickupAddress','deliveryAddress','weightKg','items','status','priority'] : ['order','driver','status','deliveredAt'];
@@ -26,7 +27,7 @@ export function createShippingService(kind, repository, { users, orders } = {}) 
       if (data.priority === undefined) data.priority = 'NORMAL';
       if (!Object.values(ORDER_PRIORITIES).includes(data.priority)) throw new ValidationError('Prioridad inválida.');
       if (data.items === undefined) data.items = [];
-      if (!Array.isArray(data.items)) throw new ValidationError('items debe ser un array.');
+      if (!Array.isArray(data.items) || data.items.length > 100) throw new ValidationError('items debe ser un array de hasta 100 elementos.');
       data.items = data.items.map(item => {
         bodyFields(item, ['description','quantity']);
         if (!Number.isSafeInteger(item.quantity) || item.quantity < 1) throw new ValidationError('quantity debe ser un entero positivo.');
@@ -56,7 +57,28 @@ export function createShippingService(kind, repository, { users, orders } = {}) 
       return repository.list(pagination(query), filters);
     },
     get: requireRow,
-    async create(body) { return repository.create(await prepare(body)); },
-    async update(id, body) { const row = await requireRow(id); const result = await repository.update(id, await prepare(body, row)); if (!result) throw notFound(); return result; }
+    async create(body) {
+      const row = await repository.create(await prepare(body));
+      log.info(isOrder ? 'Envío creado' : 'Entrega creada', { id: String(row._id) });
+      return row;
+    },
+    async update(id, body) {
+      const row = await requireRow(id);
+      const result = await repository.update(id, await prepare(body, row));
+      if (!result) throw notFound();
+      log.info(isOrder ? 'Envío actualizado' : 'Entrega actualizada', { id, status: result.status });
+      return result;
+    },
+    async remove(id) {
+      assertId(id);
+      if (!await repository.remove(id)) throw notFound();
+      log.info(isOrder ? 'Envío dado de baja' : 'Entrega dada de baja', { id });
+    },
+    ...(isOrder ? { async tracking(id) {
+      const order = await requireRow(id);
+      const delivery = deliveries ? await deliveries.findByOrder(id) : null;
+      return { shipmentId: String(order._id), status: order.status, updatedAt: order.updatedAt,
+        delivery: delivery ? { id: String(delivery._id), status: delivery.status, deliveredAt: delivery.deliveredAt } : null };
+    } } : {})
   };
 }

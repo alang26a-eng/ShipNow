@@ -36,17 +36,22 @@ const scrub = winston.format(info => {
 const line = winston.format.printf(({ timestamp, level, message, ...metadata }) =>
   `${timestamp} [${level}] ${message}${Object.keys(metadata).length ? ' ' + JSON.stringify(metadata) : ''}`);
 
-function makeTransports({ nodeEnv = 'development', logDir = 'logs', consoleEnabled = nodeEnv !== 'test',
-  fileEnabled = nodeEnv !== 'test', maxSize = 5 * 1024 * 1024, maxFiles = 5 } = {}) {
+function makeTransports({ nodeEnv = 'development', logDir = 'logs', consoleEnabled = nodeEnv === 'development',
+  fileEnabled = nodeEnv !== 'test', level = nodeEnv === 'production' ? 'info' : 'debug',
+  maxSize = 5 * 1024 * 1024, maxFiles = 5 } = {}) {
   const transports = [];
   if (consoleEnabled) transports.push(new winston.transports.Console({
-    level: nodeEnv === 'production' ? 'info' : 'debug', stderrLevels: ['fatal', 'error'], consoleWarnLevels: ['warning']
+    level, stderrLevels: ['fatal', 'error'], consoleWarnLevels: ['warning']
   }));
   if (fileEnabled) {
     const directory = resolve(projectRoot, logDir);
     mkdirSync(directory, { recursive: true });
     transports.push(new winston.transports.File({
-      filename: resolve(directory, 'error.log'), level: 'error',
+      filename: resolve(directory, 'error.log'), level: LOG_LEVELS[level] < LOG_LEVELS.error ? level : 'error',
+      maxsize: maxSize, maxFiles, tailable: true, lazy: true
+    }));
+    transports.push(new winston.transports.File({
+      filename: resolve(directory, 'combined.log'), level,
       maxsize: maxSize, maxFiles, tailable: true, lazy: true
     }));
   }

@@ -1,8 +1,8 @@
 {
   "name": "shipnow",
-  "version": "5.0.0",
+  "version": "9.0.0",
   "private": true,
-  "description": "API ShipNow — Módulo 5: documentación Swagger/OpenAPI",
+  "description": "ShipNow — Proyecto final: API backend por capas, archivos, testing y Docker",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -10,19 +10,24 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test",
+    "test": "npm run test:unit && npm run test:functional && npm run test:integration",
     "check": "node scripts/check.js",
-    "test:integration": "node --test integration/*.integration.js"
+    "test:integration": "node --import ./tests/support/env.js --test integration/*.integration.js",
+    "test:unit": "node --import ./tests/support/env.js --test test/*.test.js",
+    "test:functional": "mocha --node-option import=./tests/support/env.js"
   },
   "dependencies": {
     "dotenv": "^17.2.0",
     "express": "^5.1.0",
-    "mongoose": "^9.0.0",
+    "mongoose": "^9.13.1",
+    "multer": "2.5.0",
     "swagger-ui-express": "^5.0.1",
     "winston": "^3.19.0"
   },
   "devDependencies": {
     "@apidevtools/swagger-parser": "^13.1.0",
+    "chai": "^6.3.0",
+    "mocha": "^12.0.3",
     "mongodb-memory-server": "^11.3.0",
     "supertest": "^7.1.0"
   }
