@@ -15,6 +15,7 @@ import User from '../src/models/user.model.js';
 const empty = { async list() { return []; }, async findById() { return null; } };
 function api({ users = empty, products = empty, mocks, seedEnabled = true, generate } = {}) {
   return request(createApp({
+    nodeEnv: 'test',
     userService: createUserService(users), productService: createProductService(products),
     mockService: createMockService(mocks ?? { async insertDataset() { return { mode: 'transaction' }; } },
       { seedEnabled, nodeEnv: 'test', ...(generate ? { generate } : {}) })

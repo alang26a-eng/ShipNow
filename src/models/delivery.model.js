@@ -16,4 +16,6 @@ const schema = new mongoose.Schema({
   mockBatchId: { type: String, select: false, index: true }
 }, { timestamps: true, versionKey: false });
 
+schema.index({ deletedAt: 1, _id: 1 });
+schema.index({ deletedAt: 1, status: 1, _id: 1 });
 export default mongoose.model('Delivery', schema);

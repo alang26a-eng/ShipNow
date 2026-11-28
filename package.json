@@ -1,8 +1,8 @@
 {
   "name": "shipnow",
-  "version": "5.0.0",
+  "version": "8.0.0",
   "private": true,
-  "description": "API ShipNow — Módulo 5: documentación Swagger/OpenAPI",
+  "description": "API ShipNow — Módulo 8: performance, producción y Docker",
   "type": "module",
   "engines": {
     "node": ">=22"
@@ -10,14 +10,15 @@
   "scripts": {
     "start": "node src/server.js",
     "dev": "node --watch src/server.js",
-    "test": "node --test",
+    "test": "node --test test/*.test.js",
     "check": "node scripts/check.js",
     "test:integration": "node --test integration/*.integration.js"
   },
   "dependencies": {
     "dotenv": "^17.2.0",
     "express": "^5.1.0",
-    "mongoose": "^9.0.0",
+    "mongoose": "^9.13.1",
+    "multer": "2.5.0",
     "swagger-ui-express": "^5.0.1",
     "winston": "^3.19.0"
   },

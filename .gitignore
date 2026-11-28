@@ -2,7 +2,17 @@ node_modules/
 .env
 .env.*
 !.env.example
+!.env.*.example
 coverage/
 *.log
 /logs/*
 !/logs/.gitkeep
+uploads/
+tmp/
+temp/
+*.tmp
+*.temp
+.nyc_output/
+.npmrc
+*.pem
+*.key

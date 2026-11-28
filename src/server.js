@@ -1,7 +1,7 @@
 import orderRepository from './repositories/order.repository.js';
 import deliveryRepository from './repositories/delivery.repository.js';
 import { createShippingService } from './services/shipping.service.js';
-import loadConfig, { getLoggingConfig } from './config/env.config.js';
+import loadConfig from './config/env.config.js';
 import { connectDatabase, disconnectDatabase } from './config/database.js';
 import { createApp } from './app.js';
 import productRepository from './repositories/product.repository.js';
@@ -13,7 +13,7 @@ import { createMockService } from './services/mock.service.js';
 import logger, { configureLogger, closeLogger } from './config/logger.js';
 
 // Un fallo de configuración debe poder verse también al lanzar el proceso en test.
-configureLogger({ ...getLoggingConfig(), consoleEnabled: true });
+configureLogger({ nodeEnv: 'test', level: 'info', fileEnabled: false, consoleEnabled: true });
 try {
   const config = loadConfig();
   configureLogger(config.logging);
@@ -28,6 +28,9 @@ try {
     mocksEnabled: config.mocksEnabled, log: logger, nodeEnv: config.nodeEnv, loggerTestEnabled: config.loggerTestEnabled
   });
   const server = app.listen(config.port, () => logger.info('Servidor ShipNow escuchando en el puerto ' + config.port));
+  server.requestTimeout = 60000;
+  server.headersTimeout = 10000;
+  server.keepAliveTimeout = 5000;
   let stopping = false;
   const shutdown = (reason, failure) => {
     if (stopping) return;

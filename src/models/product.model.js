@@ -7,4 +7,6 @@ const schema = new mongoose.Schema({
   status: { type: String, enum: Object.values(PRODUCT_STATUSES), required: true },
   deletedAt: { type: Date, default: null, select: false }
 }, { timestamps: true, versionKey: false });
+schema.index({ deletedAt: 1, _id: 1 });
+schema.index({ deletedAt: 1, status: 1, _id: 1 });
 export default mongoose.model('Product', schema);

@@ -18,6 +18,7 @@ import Delivery from '../src/models/delivery.model.js';
 
 function api(options = {}) {
   return request(createApp({
+    nodeEnv: 'test',
     productService: createProductService(productRepository), userService: createUserService(userRepository),
     mockService: createMockService(createMockRepository(), { seedEnabled: true, nodeEnv: 'test', ...options })
   }));
