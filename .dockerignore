@@ -28,3 +28,6 @@ docs
 scripts
 README.md
 compose.yaml
+docker-compose.yml
+tests
+.mocharc.json

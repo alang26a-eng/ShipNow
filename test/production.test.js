@@ -4,8 +4,11 @@ import request from 'supertest';
 import { validateEnv } from '../src/config/env.config.js';
 import { createApp } from '../src/app.js';
 import { createLogger, closeLogger } from '../src/config/logger.js';
+import { mkdtemp, rm, readFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-const valid = { NODE_ENV: 'production', PORT: '3000', MONGODB_URI: 'mongodb://localhost/test' };
+const valid = { UPLOAD_DIR: '../shipnow-data/test-uploads', NODE_ENV: 'production', PORT: '3000', MONGODB_URI: 'mongodb://localhost/test' };
 const log = { http() {}, log() {} };
 
 test('Health expone solo estado, entorno, uptime y timestamp, sin cache', async () => {
@@ -35,11 +38,19 @@ test('LOG_LEVEL y LOG_FILE_ENABLED se validan y llegan al logger', async () => {
   for (const LOG_LEVEL of ['verbose', '', 'INFO']) assert.throws(() => validateEnv({ ...valid, LOG_LEVEL }), /LOG_LEVEL/);
   assert.throws(() => validateEnv({ ...valid, LOG_FILE_ENABLED: 'yes' }), /LOG_FILE_ENABLED/);
   const config = validateEnv({ ...valid, LOG_LEVEL: 'warning' });
-  assert.equal(config.logging.fileEnabled, false);
-  const instance = createLogger(config.logging);
-  assert.equal(instance.transports.length, 1);
-  assert.equal(instance.transports[0].level, 'warning');
-  assert.equal(instance.isLevelEnabled('info'), false);
-  assert.equal(instance.isLevelEnabled('error'), true);
-  await closeLogger(instance);
+  assert.equal(config.logging.fileEnabled, true);
+  assert.equal(config.logging.consoleEnabled, false);
+  const directory = await mkdtemp(join(tmpdir(), 'shipnow-combined-'));
+  try {
+    const instance = createLogger({ ...config.logging, logDir: directory });
+    assert.equal(instance.transports.length, 2);
+    assert.equal(instance.transports[1].level, 'warning');
+    assert.equal(instance.isLevelEnabled('info'), false);
+    instance.info('info-omitido'); instance.warning('actividad'); instance.error('fallo');
+    await closeLogger(instance);
+    const combined = await readFile(join(directory, 'combined.log'), 'utf8');
+    assert.match(combined, /actividad/); assert.match(combined, /fallo/); assert.doesNotMatch(combined, /info-omitido/);
+    const errors = await readFile(join(directory, 'error.log'), 'utf8');
+    assert.match(errors, /fallo/); assert.doesNotMatch(errors, /actividad/);
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });

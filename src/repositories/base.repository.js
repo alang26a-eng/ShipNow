@@ -12,6 +12,7 @@ export function createRepository(model, projection) {
     list: ({ page, limit }, filters = {}) => execute(() => model.find({ ...filters, deletedAt: null }, null, { maxTimeMS: 5000 })
       .select(projection).sort({ _id: 1 }).skip((page - 1) * limit).limit(limit).lean()),
     findById: id => execute(() => model.findOne({ _id: id, deletedAt: null }).select(projection).lean()),
+    findOne: filters => execute(() => model.findOne({ ...filters, deletedAt: null }).select(projection).lean()),
     create: data => execute(async () => {
       const document = await model.create(data);
       return Object.fromEntries(Object.keys(projection).filter(key => projection[key] && document[key] !== undefined)

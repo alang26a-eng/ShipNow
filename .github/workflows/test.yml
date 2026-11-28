@@ -20,7 +20,6 @@ jobs:
       - run: npm ci --no-audit --no-fund
       - run: npm run check
       - run: npm test
-      - run: npm run test:integration
   docker:
     needs: test
     runs-on: ubuntu-latest
@@ -56,10 +55,17 @@ jobs:
       - name: Iniciar API con entorno externo y puerto alternativo
         run: |
           docker run -d --init --name shipnow-api --network shipnow-test -p 127.0.0.1:3100:3100 \
+            -v shipnow-ci-uploads:/var/lib/shipnow/uploads -v shipnow-ci-logs:/var/log/shipnow \
+            --tmpfs /tmp:rw,noexec,nosuid,size=32m,mode=1777 \
             -e PORT=3100 -e NODE_ENV=production -e LOG_LEVEL=info \
             -e MONGODB_URI=mongodb://shipnow-mongo:27017/shipnow_ci \
             -e MOCKS_ENABLED=true -e MOCK_SEED_ENABLED=true -e LOGGER_TEST_ENABLED=true shipnow:ci
       - run: node scripts/docker-smoke.js
+      - name: Verificar persistencia de archivos y metadatos al reiniciar
+        run: |
+          docker restart shipnow-api
+          node scripts/docker-persistence.js
+          docker exec shipnow-api sh -c 'test -s /var/log/shipnow/combined.log'
       - name: Verificar health check y cierre con SIGTERM
         run: |
           for attempt in $(seq 1 40); do
@@ -69,9 +75,18 @@ jobs:
           test "$(docker inspect shipnow-api --format '{{.State.Health.Status}}')" = healthy
           docker stop --time 15 shipnow-api
           test "$(docker inspect shipnow-api --format '{{.State.ExitCode}}')" -eq 0
+      - name: Validar y ejecutar Docker Compose con MongoDB y volúmenes
+        run: |
+          cp .env.docker.example .env.docker
+          docker compose config --quiet
+          docker compose up --build -d --wait --wait-timeout 90
+          node scripts/docker-smoke.js http://127.0.0.1:3000
       - name: Logs y limpieza
         if: always()
         run: |
           docker logs shipnow-api || true
           docker rm -f shipnow-api shipnow-mongo || true
           docker network rm shipnow-test || true
+          docker volume rm shipnow-ci-uploads shipnow-ci-logs || true
+          docker compose logs --tail 50 || true
+          docker compose down -v || true

@@ -1,15 +1,7 @@
-import orderRepository from './repositories/order.repository.js';
-import deliveryRepository from './repositories/delivery.repository.js';
-import { createShippingService } from './services/shipping.service.js';
 import loadConfig from './config/env.config.js';
 import { connectDatabase, disconnectDatabase } from './config/database.js';
-import { createApp } from './app.js';
-import productRepository from './repositories/product.repository.js';
-import userRepository from './repositories/user.repository.js';
-import { createProductService } from './services/product.service.js';
-import { createUserService } from './services/user.service.js';
-import mockRepository from './repositories/mock.repository.js';
-import { createMockService } from './services/mock.service.js';
+import { createConfiguredApp } from './configured-app.js';
+import { createFileStorage } from './repositories/file-storage.repository.js';
 import logger, { configureLogger, closeLogger } from './config/logger.js';
 
 // Un fallo de configuración debe poder verse también al lanzar el proceso en test.
@@ -19,14 +11,9 @@ try {
   configureLogger(config.logging);
   logger.debug('Configuración de logging inicializada', { environment: config.nodeEnv });
   await connectDatabase(config.mongodbUri);
-  const app = createApp({
-    orderService: createShippingService('order', orderRepository, { users: userRepository }),
-    deliveryService: createShippingService('delivery', deliveryRepository, { users: userRepository, orders: orderRepository }),
-    productService: createProductService(productRepository),
-    userService: createUserService(userRepository),
-    mockService: createMockService(mockRepository, { seedEnabled: config.mockSeedEnabled, nodeEnv: config.nodeEnv }),
-    mocksEnabled: config.mocksEnabled, log: logger, nodeEnv: config.nodeEnv, loggerTestEnabled: config.loggerTestEnabled
-  });
+  const storage = createFileStorage(config.uploadDir);
+  await storage.initialize();
+  const app = createConfiguredApp(config, logger, storage);
   const server = app.listen(config.port, () => logger.info('Servidor ShipNow escuchando en el puerto ' + config.port));
   server.requestTimeout = 60000;
   server.headersTimeout = 10000;
@@ -59,7 +46,9 @@ try {
   process.once('SIGTERM', () => shutdown('SIGTERM'));
 } catch (error) {
   logger.fatal(error.message.startsWith('Configuración inválida:')
-    ? error.message : 'No se pudo iniciar ShipNow. Revisá la conexión y los índices de MongoDB.', { error });
+    ? error.message : 'No se pudo iniciar ShipNow. Revisá MongoDB y los directorios de logs/uploads.', { error });
+  // El diagnóstico de arranque debe verse aunque el logger de producción no tenga consola.
+  if (!error.message.startsWith('Configuración inválida:')) process.stderr.write('ShipNow no pudo iniciar: revisá MongoDB y los directorios de logs/uploads.\n');
   try { await disconnectDatabase(); }
   catch (disconnectError) { logger.error('Error al cerrar MongoDB después de un inicio fallido', { error: disconnectError }); }
   process.exitCode = 1;

@@ -29,6 +29,18 @@ for (const [entity, input] of Object.entries({ User: userInput, Product: product
   schemas[entity] = obj({ _id: id, ...input.properties, createdAt: date, updatedAt: date }, ['_id', ...input.required]);
 }
 const json = schema => ({ 'application/json': { schema } });
+schemas.Shipment = ref('Order');
+schemas.Envio = ref('Order');
+schemas.Usuario = ref('User');
+schemas.Error = ref('ErrorResponse');
+schemas.Tracking = obj({ shipmentId: id, status: enumeration(ORDER_STATUSES), updatedAt: date,
+  delivery: { ...obj({ id, status: enumeration(DELIVERY_STATUSES), deliveredAt: nullableDate }, ['id','status','deliveredAt']), nullable: true }
+}, ['shipmentId','status','updatedAt','delivery']);
+schemas.FileMetadata = obj({ _id: id, ownerType: str({ enum: ['User','Order','Delivery'] }), ownerId: id,
+  category: str({ enum: ['DOCUMENT','PROOF'] }), originalName: str({ maxLength: 120 }),
+  contentType: str({ enum: ['image/png','image/jpeg','application/pdf'] }), size: { type: 'integer', minimum: 1, maximum: UPLOAD_LIMITS.maxBytes },
+  sha256: str({ pattern: '^[a-f0-9]{64}$' }), createdAt: date, updatedAt: date
+}, ['_id','ownerType','ownerId','category','originalName','contentType','size','sha256','createdAt','updatedAt']);
 const response = (description, schema) => ({ description, ...(schema ? { content: json(schema) } : {}) });
 function errors(codes) {
   const byStatus = {};
@@ -47,7 +59,7 @@ const parserErrors = ['INVALID_JSON','PAYLOAD_TOO_LARGE','UNSUPPORTED_ENCODING',
 const baseErrors = ['INTERNAL_ERROR','DATABASE_UNAVAILABLE'];
 const body = schema => ({ required: true, content: json(schema) });
 const envelope = schema => ({ allOf: [ref('SuccessResponse'), obj({ data: schema }, ['data'])] });
-export function buildOpenApi({ mocksEnabled = true, loggerEnabled = true, ordersEnabled = true, deliveriesEnabled = true } = {}) {
+export function buildOpenApi({ mocksEnabled = true, loggerEnabled = true, ordersEnabled = true, deliveriesEnabled = true, attachmentsEnabled = true } = {}) {
   const paths = {};
   const tags = ['Users','Orders','Deliveries','Mocks','Logger','Products','Health','Uploads'].map(name => ({ name, description: name === 'Logger' ? 'Herramienta técnica de validación de logging; no es una funcionalidad de negocio.' : 'Módulo ' + name }));
   for (const [plural, entity, tag, statuses, enabled] of [
@@ -70,7 +82,47 @@ export function buildOpenApi({ mocksEnabled = true, loggerEnabled = true, orders
       get: { tags: [tag], summary: 'Consultar ' + entity, description: 'Consulta por ID.', operationId: 'get' + entity, responses: { ...success(ref(entity)), ...errors([...baseErrors,'INVALID_ID',missing]) } },
       patch: { tags: [tag], summary: 'Actualizar ' + entity, description: 'Body parcial no vacío. ' + detail, operationId: 'update' + entity, requestBody: body(ref(entity + 'Update')), responses: { ...success(ref(entity)), ...errors([...writeErrors,'INVALID_ID',missing]) } }
     };
-    if (['User','Product'].includes(entity)) paths[root + '/{id}'].delete = { tags: [tag], summary: 'Eliminar ' + entity, description: 'Baja lógica. Respuesta sin body.', operationId: 'delete' + entity, responses: { 204: response('Eliminado, sin contenido.'), ...errors([...baseErrors,'INVALID_ID',missing]) } };
+    paths[root + '/{id}'].delete = { tags: [tag], summary: 'Eliminar ' + entity, description: 'Baja lógica. Respuesta sin body; conserva adjuntos y referencias para auditoría.', operationId: 'delete' + entity, responses: { 204: response('Eliminado, sin contenido.'), ...errors([...baseErrors,'INVALID_ID',missing]) } };
+  }
+  if (ordersEnabled) {
+    paths['/api/orders/{id}/tracking'] = { get: { tags: ['Orders'], summary: 'Consultar tracking de un envío', operationId: 'trackOrder',
+      parameters: [param('id', id, 'ID del pedido/envío.', 'path')],
+      responses: { 200: response('Estado actual del envío y su entrega, sin direcciones ni datos del cliente.', envelope(ref('Tracking'))),
+        ...errors([...baseErrors,'INVALID_ID','ORDER_NOT_FOUND']) } } };
+    // Shipments es el nombre de dominio de Order; ambos endpoints comparten documentos e IDs.
+    for (const [path, item] of Object.entries({ ...paths })) if (path.startsWith('/api/orders')) {
+      const alias = structuredClone(item);
+      for (const operation of Object.values(alias)) if (operation.operationId) {
+        operation.operationId = operation.operationId.replace(/Order/g, 'Shipment');
+        operation.tags = ['Shipments'];
+        operation.description = 'Alias de ' + path + ': representa el mismo envío (Order) y no duplica datos. ' + (operation.description ?? '');
+      }
+      paths[path.replace('/api/orders', '/api/shipments')] = alias;
+    }
+    tags.push({ name: 'Shipments', description: 'Envíos: alias de pedidos/Order, con CRUD y tracking.' });
+  }
+  if (attachmentsEnabled) for (const [plural, segment, enabled] of [
+    ['users','documents',true], ['orders','proofs',ordersEnabled], ['shipments','proofs',ordersEnabled], ['deliveries','proofs',deliveriesEnabled]
+  ]) {
+    if (!enabled) continue;
+    const root = `/api/${plural}/{id}/${segment}`;
+    const ownerMissing = plural === 'users' ? 'USER_NOT_FOUND' : plural === 'deliveries' ? 'DELIVERY_NOT_FOUND' : 'ORDER_NOT_FOUND';
+    const common = [...baseErrors, 'INVALID_ID', ownerMissing, 'UPLOAD_STORAGE_UNAVAILABLE'];
+    const parameters = [param('id', id, 'ID de la entidad asociada.', 'path')];
+    paths[root] = {
+      parameters,
+      post: { tags: ['Uploads'], summary: 'Asociar archivo a ' + plural, operationId: 'upload' + plural,
+        description: 'Un archivo PNG/JPEG/PDF de hasta 5 MiB en file, sin campos extra. Guarda el archivo privado fuera del repo y sus metadatos en MongoDB. Devuelve metadatos sin rutas internas.',
+        requestBody: { required: true, content: { 'multipart/form-data': { schema: { ...obj({ file: str({ format: 'binary' }) }, ['file']), additionalProperties: false } } } },
+        responses: { 201: response('Archivo asociado.', envelope(ref('FileMetadata'))), ...errors([...common,'FILE_REQUIRED','UPLOAD_INVALID','UPLOAD_TOO_LARGE','UPLOAD_TYPE_NOT_ALLOWED','UPLOAD_BUSY',...parserErrors]) } },
+      get: { tags: ['Uploads'], summary: 'Listar metadatos de archivos asociados', operationId: 'listFiles' + plural,
+        parameters: pagination, responses: { 200: response('Lista paginada.', envelope(array(ref('FileMetadata')))), ...errors([...common,'VALIDATION_ERROR']) } }
+    };
+    const fileParameters = [...parameters, param('fileId', id, 'ID del archivo asociado.', 'path')];
+    paths[root + '/{fileId}/content'] = { get: { tags: ['Uploads'], summary: 'Descargar archivo asociado', operationId: 'downloadFile' + plural,
+      parameters: fileParameters, responses: { 200: { description: 'Descarga como adjunto; sin cache.', content: { 'application/octet-stream': { schema: str({ format: 'binary' }) } } }, ...errors([...common,'FILE_NOT_FOUND']) } } };
+    paths[root + '/{fileId}'] = { delete: { tags: ['Uploads'], summary: 'Eliminar archivo y metadatos', operationId: 'deleteFile' + plural,
+      parameters: fileParameters, responses: { 204: response('Eliminado.'), ...errors([...common,'FILE_NOT_FOUND']) } } };
   }
   if (mocksEnabled) {
     for (const resource of ['users','drivers','orders','deliveries','scenario']) {
@@ -84,7 +136,7 @@ export function buildOpenApi({ mocksEnabled = true, loggerEnabled = true, orders
     tags: ['Uploads'], summary: 'Validar un archivo temporal y obtener su SHA-256', operationId: 'validateUpload',
     description: 'Un archivo de hasta 5 MiB (PNG, JPEG o PDF); máximo cuatro cargas simultáneas por proceso. Verifica extensión, MIME y firma básica. Lo elimina antes de responder, también ante errores: no almacena adjuntos ni devuelve URLs. La firma no es un análisis antivirus.',
     requestBody: { required: true, content: { 'multipart/form-data': { schema: { ...obj({ file: str({ format: 'binary', description: 'PNG, JPEG o PDF; máximo ' + UPLOAD_LIMITS.maxBytes + ' bytes.' }) }, ['file']), additionalProperties: false } } } },
-    responses: { 200: response('Archivo validado y eliminado.', envelope(obj({ contentType: str({ enum: ['image/png','image/jpeg','application/pdf'] }), size: { type: 'integer', maximum: UPLOAD_LIMITS.maxBytes }, sha256: str({ pattern: '^[a-f0-9]{64}$' }), stored: { type: 'boolean', enum: [false] } }, ['contentType','size','sha256','stored']))), ...errors(['UPLOAD_INVALID','UPLOAD_TOO_LARGE','UPLOAD_TYPE_NOT_ALLOWED','UPLOAD_BUSY',...parserErrors,'INTERNAL_ERROR']) }
+    responses: { 200: response('Archivo validado y eliminado.', envelope(obj({ contentType: str({ enum: ['image/png','image/jpeg','application/pdf'] }), size: { type: 'integer', maximum: UPLOAD_LIMITS.maxBytes }, sha256: str({ pattern: '^[a-f0-9]{64}$' }), stored: { type: 'boolean', enum: [false] } }, ['contentType','size','sha256','stored']))), ...errors(['FILE_REQUIRED','UPLOAD_INVALID','UPLOAD_TOO_LARGE','UPLOAD_TYPE_NOT_ALLOWED','UPLOAD_BUSY',...parserErrors,'INTERNAL_ERROR']) }
   } };
-  return { openapi: '3.0.3', info: { title: 'ShipNow API', version: '8.0.0', description: 'API de gestión de usuarios, productos, pedidos y entregas. Listados paginados, health check y validación de archivos temporales. Swagger permanece habilitado en producción; mocks y logger test se bloquean. No implementa autenticación; no requiere token ni devuelve 401. Los módulos deshabilitados se omiten de esta especificación y sus rutas devuelven 404 ROUTE_NOT_FOUND. JSON limitado a 100kb. Errores centralizados sin trazas internas.' }, servers: [{ url: '/', description: 'Servidor actual (local por defecto http://localhost:3000; usa el PORT configurado)' }, { url: 'http://localhost:3000', description: 'Servidor local por defecto' }], tags, paths, components: { schemas } };
+  return { openapi: '3.0.3', info: { title: 'ShipNow API', version: '9.0.0', description: 'API de gestión de usuarios, productos, pedidos y entregas. Envíos con CRUD/tracking, listados paginados, health check, documentos de usuarios y comprobantes con metadatos persistidos. Swagger permanece habilitado en producción; mocks y logger test se bloquean. No implementa autenticación; no requiere token ni devuelve 401. Los módulos deshabilitados se omiten de esta especificación y sus rutas devuelven 404 ROUTE_NOT_FOUND. JSON limitado a 100kb. Errores centralizados sin trazas internas.' }, servers: [{ url: '/', description: 'Servidor actual (local por defecto http://localhost:3000; usa el PORT configurado)' }, { url: 'http://localhost:3000', description: 'Servidor local por defecto' }], tags, paths, components: { schemas } };
 }

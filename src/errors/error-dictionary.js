@@ -25,5 +25,8 @@ export const ERROR_DICTIONARY = Object.freeze(Object.fromEntries(Object.entries(
   UPLOAD_TYPE_NOT_ALLOWED: { status: 415, message: 'Solo se admiten PNG, JPEG o PDF con extensión, MIME y firma compatibles.' },
   UPLOAD_INVALID: { status: 400, message: 'Se requiere un único archivo multipart en el campo file, sin campos adicionales.' },
   UPLOAD_BUSY: { status: 503, message: 'Se alcanzó el límite de cargas simultáneas. Reintentá más tarde.' },
+  FILE_REQUIRED: { status: 400, message: 'Se requiere un archivo no vacío en el campo file.' },
+  FILE_NOT_FOUND: { status: 404, message: 'Archivo no encontrado para este recurso.' },
+  UPLOAD_STORAGE_UNAVAILABLE: { status: 503, message: 'El almacenamiento de archivos no está disponible.' },
   INTERNAL_ERROR: { status: 500, message: 'Error interno del servidor.' }
 }).map(([code, definition]) => [code, Object.freeze(definition)])));

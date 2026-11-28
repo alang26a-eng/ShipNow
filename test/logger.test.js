@@ -26,16 +26,20 @@ function app(log, options = {}) {
     nodeEnv: 'development', loggerTestEnabled: true, ...options });
 }
 
-test('Consola: debug en desarrollo, info en producción y seis niveles personalizados', async () => {
+test('Consola solo en desarrollo; producción persiste con nivel info y seis niveles personalizados', async () => {
   assert.deepEqual(Object.keys(LOG_LEVELS), ['fatal', 'error', 'warning', 'info', 'http', 'debug']);
-  for (const [nodeEnv, level] of [['development', 'debug'], ['production', 'info']]) {
-    const logger = createLogger({ nodeEnv, fileEnabled: false });
-    assert.equal(logger.transports[0].level, level);
-    assert.equal(logger.isLevelEnabled('debug'), nodeEnv === 'development');
-    assert.equal(logger.isLevelEnabled('http'), nodeEnv === 'development');
-    assert.equal(logger.isLevelEnabled('fatal'), true);
-    await closeLogger(logger);
-  }
+  const directory = await mkdtemp(join(tmpdir(), 'shipnow-console-'));
+  try {
+    for (const [nodeEnv, level] of [['development', 'debug'], ['production', 'info']]) {
+      const logger = createLogger({ nodeEnv, fileEnabled: nodeEnv === 'production', logDir: directory });
+      assert.equal(logger.transports.at(-1).level, level);
+      assert.equal(logger.transports.some(t => t instanceof winston.transports.Console && !t.silent), nodeEnv === 'development');
+      assert.equal(logger.isLevelEnabled('debug'), nodeEnv === 'development');
+      assert.equal(logger.isLevelEnabled('http'), nodeEnv === 'development');
+      assert.equal(logger.isLevelEnabled('fatal'), true);
+      await closeLogger(logger);
+    }
+  } finally { await rm(directory, { recursive: true, force: true }); }
 });
 
 test('Formato con timestamp, nivel y mensaje; sanitiza secretos, URI y saltos de línea', async () => {
@@ -92,7 +96,7 @@ test('Endpoint dispara los seis niveles y no existe en producción o cuando se d
   assert.ok(log.entries.some(e => e.level === 'http' && e.status === 200 && e.durationMs >= 0));
   assert.equal((await request(app(spyLogger(), { nodeEnv: 'production' })).get('/api/logger-test')).status, 404);
   assert.equal((await request(app(spyLogger(), { loggerTestEnabled: false })).get('/api/logger-test')).status, 404);
-  const valid = { PORT: '3000', MONGODB_URI: 'mongodb://localhost/test', NODE_ENV: 'production', LOGGER_TEST_ENABLED: 'true' };
+  const valid = { UPLOAD_DIR: '../shipnow-data/test-uploads', PORT: '3000', MONGODB_URI: 'mongodb://localhost/test', NODE_ENV: 'production', LOGGER_TEST_ENABLED: 'true' };
   assert.equal(validateEnv(valid).loggerTestEnabled, false);
   assert.throws(() => validateEnv({ ...valid, LOGGER_TEST_ENABLED: 'yes' }), /LOGGER_TEST_ENABLED/);
 });

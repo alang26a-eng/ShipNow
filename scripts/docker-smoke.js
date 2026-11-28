@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { setTimeout } from 'node:timers/promises';
 
-const base = 'http://127.0.0.1:3100';
+const base = process.argv[2] ?? 'http://127.0.0.1:3100';
 let ready = false;
 for (let attempt = 0; attempt < 45; attempt++) {
   try { ready = (await fetch(base + '/health', { signal: AbortSignal.timeout(2000) })).ok; }
@@ -35,9 +35,22 @@ const order = (await json('/api/orders', 201, { user: user._id, description: 'Do
 await json('/api/deliveries', 201, { order: order._id });
 assert.equal((await json('/api/orders?status=PENDING&limit=1')).data.length, 1);
 assert.equal((await json('/api/deliveries?limit=1')).data.length, 1);
+assert.equal((await json('/api/shipments/' + order._id + '/tracking')).data.shipmentId, order._id);
 const form = new FormData();
 form.append('file', new Blob(['%PDF-1.7\n%%EOF'], { type: 'application/pdf' }), 'sample.pdf');
 const uploaded = await fetch(base + '/api/uploads/validate', { method: 'POST', body: form });
 assert.equal(uploaded.status, 200);
 assert.equal((await uploaded.json()).data.stored, false);
-console.log('Docker: health, Swagger, CRUD principal, paginación, uploads y bloqueo de endpoints internos verificados en puerto 3100.');
+const persistent = new FormData();
+persistent.append('file', new Blob(['%PDF-1.7\n%%EOF'], { type: 'application/pdf' }), 'proof.pdf');
+const root = '/api/shipments/' + order._id + '/proofs';
+const saved = await fetch(base + root, { method: 'POST', body: persistent });
+assert.equal(saved.status, 201);
+const file = (await saved.json()).data;
+assert.equal(file.ownerId, order._id);
+assert.equal(file.storageKey, undefined);
+assert.equal((await json(root)).data[0]._id, file._id);
+const downloaded = await fetch(base + root + '/' + file._id + '/content');
+assert.equal(downloaded.status, 200);
+assert.equal(await downloaded.text(), '%PDF-1.7\n%%EOF');
+console.log('Docker: health, Swagger, envíos/tracking, paginación, documentos persistidos y bloqueo de endpoints internos verificados en ' + base);

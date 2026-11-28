@@ -43,3 +43,9 @@ export class MockCleanupError extends AppError {
 export class RouteNotFoundError extends AppError {
   constructor() { super('ROUTE_NOT_FOUND'); }
 }
+export class FileRequiredError extends AppError {
+  constructor() { super('FILE_REQUIRED'); }
+}
+export class InvalidFileTypeError extends AppError {
+  constructor() { super('UPLOAD_TYPE_NOT_ALLOWED'); }
+}

@@ -16,6 +16,7 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR
 function app(root, inspect = inspectUpload, options = {}) {
   const api = express();
   api.post('/upload', createUploadHandler(inspect, { temporaryRoot: root, ...options }));
+  api.post('/other-upload', createUploadHandler(inspectUpload, { temporaryRoot: root, ...options }));
   api.use(createErrorHandler(log));
   return request(api);
 }
@@ -73,7 +74,7 @@ test('Multer: limita concurrencia, libera el cupo ante error y limpia fallos del
   try {
     const first = api.post('/upload').attach('file', png, 'a.png').then(response => response);
     await started;
-    const busy = await api.post('/upload').attach('file', png, 'b.png').expect(503);
+    const busy = await api.post('/other-upload').attach('file', png, 'b.png').expect(503);
     assert.equal(busy.body.error.code, 'UPLOAD_BUSY');
     release();
     const failed = await first;

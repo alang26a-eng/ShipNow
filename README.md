@@ -1,12 +1,31 @@
-# ShipNow — Pre-entrega Módulo 8
+# ShipNow — Proyecto final de Backend
 
-API académica de usuarios, productos, pedidos y entregas con Node.js, Express 5, Mongoose, errores centralizados, Winston, Swagger, pruebas funcionales y Multer. Esta entrega revisa performance, configuración de producción y Docker.
+API de gestión de usuarios, productos, envíos/pedidos y entregas. Integra arquitectura por capas, mocks relacionados, errores personalizados, logging, Swagger, pruebas funcionales, documentos/comprobantes y Docker. El repositorio contiene todo lo necesario para ejecutar y probar el proyecto en un entorno controlado.
 
-Repositorio: [alang26a-eng/ShipNow](https://github.com/alang26a-eng/ShipNow).
+**Tecnologías:** Node.js 24 LTS (mínimo 22), Express 5, MongoDB 7, Mongoose, Winston, Multer, OpenAPI 3/Swagger UI, Mocha, Chai, Supertest y Docker Compose. Las pruebas de regresión también usan el runner nativo de Node.
 
-## Ejecución local
+## Arquitectura
 
-Requisitos: **Node.js 24 LTS recomendado** (mínimo 22), npm y MongoDB 7 o superior, local o Atlas. Desde la raíz del repositorio:
+El flujo de negocio es **Router → Controller → Service → Repository → Model**:
+
+| Capa | Responsabilidad |
+| --- | --- |
+| `src/routes` | Declarar rutas y asociarlas con controllers; sin consultas MongoDB |
+| `src/controllers` | Extraer parámetros/body, invocar services y responder HTTP |
+| `src/services` | Reglas de negocio, validación, tracking y coordinación de adjuntos |
+| `src/repositories` | Consultas MongoDB; persistencia de archivos en un repositorio separado |
+| `src/models` | Esquemas e índices de User, Product, Order, Delivery y File |
+| `src/middlewares` | Request ID, parser multipart, límites y manejo global de errores |
+| `src/configured-app.js` | Ensamblar las mismas dependencias usadas por el servidor y las pruebas funcionales |
+| `src/config` | Configuración por entorno, Winston, límites y Swagger |
+
+Health y logger test pasan por controller/service; al no persistir datos no necesitan un repositorio artificial. Swagger es infraestructura de documentación. El servidor espera configuración válida, MongoDB/índices y almacenamiento escribible antes de abrir HTTP.
+
+**Envío y pedido representan el mismo recurso:** `/api/shipments` es el alias de dominio de `/api/orders`; comparten IDs, colección y reglas. Una Delivery referencia un Order. Los usuarios pueden tener roles USER, DRIVER y ADMIN. El código conserva las constantes y los módulos anteriores; los mocks generan entidades relacionadas usando esas constantes.
+
+## Instalación y ejecución local
+
+Requisitos: Node.js, npm y MongoDB local iniciado, o una URI de Atlas. Desde la raíz del repo:
 
 ```powershell
 npm ci
@@ -14,193 +33,192 @@ Copy-Item .env.example .env
 npm run dev
 ```
 
-En Linux/macOS: `cp .env.example .env`. Ajustar `MONGODB_URI` a una base de desarrollo. `npm start` inicia sin watch. El servidor valida la configuración, conecta MongoDB y espera sus índices **antes de abrir HTTP**. Si faltan variables críticas, sale con código 1 y un mensaje como `Configuración inválida: faltan variables obligatorias: MONGODB_URI`.
+En Linux/macOS: `cp .env.example .env`. Ajustar la URI y los directorios si corresponde. `npm start` ejecuta sin watch. La plantilla local guarda archivos en `../shipnow-data/uploads`, una carpeta **fuera del repositorio**; debe ser escribible por el proceso.
 
-La API escucha en **PORT=3000** por defecto en las plantillas. `PORT` sigue siendo obligatorio al ejecutar fuera de Docker; no se inventa un valor si falta.
+API en **http://localhost:3000** con las plantillas. Abrir [Swagger](http://localhost:3000/api/docs/) y [health](http://localhost:3000/health). La especificación está en [OpenAPI JSON](http://localhost:3000/api/docs.json). Si cambiás PORT, usar ese puerto.
 
-- Health: [http://localhost:3000/health](http://localhost:3000/health).
-- Swagger: [http://localhost:3000/api/docs/](http://localhost:3000/api/docs/).
-- OpenAPI JSON: [http://localhost:3000/api/docs.json](http://localhost:3000/api/docs.json).
-- Endpoint principal: [http://localhost:3000/api/users?page=1&limit=20](http://localhost:3000/api/users?page=1&limit=20).
+## Variables de entorno
 
-## Producción: variables por entorno
+La lectura y validación están centralizadas en `src/config/env.config.js`. El entorno del proceso prevalece sobre `.env`. No se versionan valores sensibles reales.
 
-Las variables se leen en `src/config/env.config.js`. El entorno del proceso tiene prioridad sobre `.env`; dotenv nunca reemplaza una variable ya definida. Las plantillas son públicas y no incluyen secretos reales:
-
-| Plantilla | Uso |
+| Variable | Uso y validación |
 | --- | --- |
-| `.env.example` | Desarrollo local con mocks y logger test |
-| `.env.test.example` | Servidor manual de testing contra una base separada |
-| `.env.production.example` | Producción: completar MONGODB_URI antes de iniciar |
-| `.env.docker.example` | API y MongoDB de `compose.yaml` |
+| `PORT` | **Obligatoria**; entero 1–65535; plantillas: 3000 |
+| `MONGODB_URI` | **Obligatoria**; URI mongodb:// o mongodb+srv://; además debe conectar al iniciar |
+| `NODE_ENV` | **Obligatoria**; development, test o production |
+| `UPLOAD_DIR` | **Obligatoria**; almacenamiento privado fuera del repo; se verifica escritura al arrancar |
+| `LOG_LEVEL` | fatal, error, warning, info, http o debug; default info en producción, debug en otros entornos |
+| `LOG_DIR` | Directorio de error.log y combined.log; default logs; en Docker /var/log/shipnow |
+| `LOG_FILE_ENABLED` | Booleano estricto; default true fuera de test; plantillas de desarrollo/producción: true |
+| `MOCKS_ENABLED` | Booleano; default true fuera de producción; bloqueado en producción |
+| `MOCK_SEED_ENABLED` | Booleano; default false; bloqueado en producción |
+| `LOGGER_TEST_ENABLED` | Booleano; default true fuera de producción; bloqueado en producción |
 
-| Variable | Obligatoria / valor y validación |
+Los booleanos solo aceptan `true` o `false`. Sin variables críticas o con valores inválidos, el proceso termina con código 1 y un mensaje claro, antes de escuchar. MongoDB inaccesible o un volumen de uploads no escribible también impiden iniciar. No se exponen las URI ni rutas privadas en respuestas HTTP.
+
+Plantillas: `.env.example` para desarrollo; `.env.test.example` para un servidor de prueba manual; `.env.production.example` para producción; `.env.docker.example` para Compose. La plantilla de producción usa rutas Linux del contenedor y deja la URI vacía para completarla. Para producción local, adaptar los directorios a rutas propias escribibles fuera del repo y ejecutar `node --env-file=.env.production src/server.js`.
+
+Esta versión no implementa JWT ni clientes HTTP externos: no requiere JWT_SECRET ni URLs de proveedores. MongoDB se configura mediante MONGODB_URI; Swagger usa el origen actual. Antes de integrar un proveedor o JWT, agregar su URL/secreto a las plantillas y a la validación inicial.
+
+## Endpoints principales y Swagger
+
+En `/api/docs/`, usar **Try it out** para ejecutar el flujo. Los bodies, parámetros, schemas, ejemplos y errores se encuentran en la documentación interactiva. Incluye User/Usuario, Order/Shipment/Envio, Delivery, FileMetadata, Tracking, ErrorResponse/Error y SuccessResponse.
+
+| Método | Endpoint |
 | --- | --- |
-| `PORT` | Sí; entero 1–65535. Plantillas y Docker: 3000 |
-| `MONGODB_URI` | Sí; URI `mongodb://` o `mongodb+srv://`. La conexión real también debe funcionar al iniciar |
-| `NODE_ENV` | Sí; `development`, `test` o `production` |
-| `LOG_LEVEL` | Opcional; `fatal`, `error`, `warning`, `info`, `http`, `debug`. Default: info en producción, debug en otros entornos |
-| `LOG_FILE_ENABLED` | Opcional; booleano estricto. Default true solo en desarrollo; false en producción/test |
-| `LOG_DIR` | Opcional; default `logs`. Para archivos en producción, usar una ruta externa escribible y un volumen |
-| `MOCKS_ENABLED` | Opcional; default true fuera de producción; siempre false en producción |
-| `MOCK_SEED_ENABLED` | Opcional; default false; siempre false en producción |
-| `LOGGER_TEST_ENABLED` | Opcional; default true fuera de producción; siempre false en producción |
+| GET, POST | `/api/users`, `/api/products`, `/api/orders`, `/api/shipments`, `/api/deliveries` |
+| GET, PATCH, DELETE | Los recursos anteriores con `/:id` (DELETE hace baja lógica y devuelve 204) |
+| GET | `/api/shipments/:id/tracking`, `/api/orders/:id/tracking` |
+| POST, GET | `/api/users/:id/documents` |
+| POST, GET | `/api/orders/:id/proofs`, `/api/shipments/:id/proofs`, `/api/deliveries/:id/proofs` |
+| GET | Las rutas de archivos anteriores con `/:fileId/content` para descargar |
+| DELETE | Las rutas de archivos anteriores con `/:fileId` para borrar contenido y metadatos |
+| POST | `/api/uploads/validate` (validación temporal sin guardar) |
+| GET | `/health`, `/api/docs/`, `/api/docs.json` |
+| GET | `/api/mocks/users`, `/api/mocks/drivers`, `/api/mocks/orders`, `/api/mocks/deliveries`, `/api/mocks/scenario` |
+| POST | `/api/mocks/seed?resource=all&qty=5` |
+| GET | `/api/logger-test` |
 
-Los flags solo aceptan `true` o `false`; un nivel de log, puerto, entorno o URI inválidos impiden el inicio. Una base inaccesible también impide abrir HTTP.
+Flujo de ejemplo: crear un usuario y usar su `_id` en `user` al crear un envío:
 
-**JWT y servicios externos:** esta versión no implementa autenticación JWT ni realiza llamadas a servicios HTTP externos; por eso no requiere `JWT_SECRET` ni URLs de proveedores ficticios. MongoDB es la dependencia externa configurada mediante `MONGODB_URI`. Al integrar un proveedor o JWT, su URL/secreto deberá agregarse a estas plantillas y a la validación de inicio, sin valores sensibles en el código. Swagger usa el origen actual, de modo que funciona con otro puerto o dominio.
-
-Para ejecutar producción localmente, copiar `.env.production.example` a `.env.production`, completar la URI y ejecutar:
-
-```powershell
-node --env-file=.env.production src/server.js
+```json
+{"user":"507f1f77bcf86cd799439011","description":"Caja","pickupAddress":"Origen 123","deliveryAddress":"Destino 456","weightKg":2,"items":[{"description":"Libro","quantity":1}]}
 ```
 
-Para levantar manualmente el servidor de testing: copiar `.env.test.example` a `.env.test` y usar `node --env-file=.env.test src/server.js`. No usar la base de producción para pruebas ni seeds.
+Crear la entrega con `{"order":"ID_ENVIO"}`. Para asignarla, crear un usuario DRIVER y actualizar la entrega con `{"driver":"ID_DRIVER","status":"ASSIGNED"}`. DELIVERED requiere además deliveredAt ISO. Cada envío admite una entrega. Tracking muestra el estado actual del envío y su entrega sin exponer direcciones ni datos del cliente; no es un historial de eventos. Los estados de Order y Delivery se actualizan por separado; no existe sincronización automática ni máquina de transiciones.
 
-## Health check y endpoints internos
+Los mocks GET no escriben en MongoDB. Aceptan qty entero de 1–1000; seed acepta 1–100, default 10, y agrega un lote sin reemplazar registros previos. Seed usa query y body vacío/{}; en replica set usa transacción y en standalone compensación por IDs del lote. Un corte de proceso en standalone no ofrece atomicidad.
 
-`GET /health` devuelve únicamente:
+## Archivos: documentos y comprobantes
+
+Las rutas asociadas reciben **un archivo** multipart en el campo `file`, sin campos extra. Tipos permitidos: **PNG, JPEG y PDF**, verificando extensión, MIME y firma básica. Máximo **5 MiB**, con un máximo compartido de **4 cargas simultáneas por proceso**, incluso entre endpoints distintos.
+
+```powershell
+curl.exe -F 'file=@C:/ruta/documento.pdf;type=application/pdf' http://localhost:3000/api/users/ID_USUARIO/documents
+curl.exe -F 'file=@C:/ruta/comprobante.pdf;type=application/pdf' http://localhost:3000/api/shipments/ID_ENVIO/proofs
+```
+
+En Linux/macOS usar `curl` y una ruta local. Se valida que la entidad exista. El contenido usa un nombre aleatorio en UPLOAD_DIR; la colección **files** de MongoDB guarda ownerType/ownerId, categoría DOCUMENT o PROOF, nombre original saneado, MIME, tamaño, SHA-256 y timestamps. La clave interna no aparece en el JSON. Los metadatos se consultan con GET sobre la misma ruta, paginados; no se agregan arrays ilimitados a usuarios/envíos/entregas.
+
+Los archivos se descargan mediante la entidad correcta, como adjuntos, sin cache y sin contenido estático público. Un archivo de otro propietario devuelve 404. DELETE elimina el contenido y sus metadatos. La baja lógica de una entidad conserva referencias y archivos para auditoría: borrar los adjuntos que no se quieran conservar **antes** de archivar la entidad. No hay purga automática; definir retención y respaldar conjuntamente MongoDB y el volumen según el uso real.
+
+Multer usa disco temporal y streams; no carga todos los archivos en RAM. Los temporales se eliminan tanto en éxito como en error. Si falla la inserción de metadatos, se intenta revertir el archivo copiado; un fallo de esa limpieza se registra para revisión. MongoDB y disco no forman una transacción distribuida: un corte abrupto puede dejar un archivo sin metadatos; se requiere reconciliación operativa en ese caso. Si falla MongoDB durante un DELETE después de borrar el contenido, se puede reintentar el mismo DELETE.
+
+UPLOAD_DIR se valida fuera del repo, también al resolver su destino real durante el inicio. En Docker se usa un volumen persistente; los temporales usan tmpfs. El disco local es apropiado para esta ejecución controlada de una réplica. Para múltiples réplicas, usar almacenamiento compartido/de objetos y conservar las referencias en MongoDB. Una firma básica no es un antivirus ni una validación completa del formato.
+
+`/api/uploads/validate` se conserva como herramienta adicional: calcula la huella y elimina el archivo antes de responder `{data:{contentType,size,sha256,stored:false}}`. Las rutas de documentos/comprobantes sí guardan el archivo y devuelven sus metadatos persistidos.
+
+## Errores centralizados
+
+Todos los errores HTTP se procesan en `src/middlewares/error-handler.js`:
+
+```json
+{"status":"error","error":{"code":"FILE_REQUIRED","message":"Se requiere un archivo no vacío en el campo file.","details":null}}
+```
+
+Hay clases para validación, recurso no encontrado, estado/rol inválidos, cantidad/recurso de mocks, archivo requerido y tipo inválido. Ejemplos: 400 VALIDATION_ERROR/INVALID_ID/INVALID_STATUS/FILE_REQUIRED/UPLOAD_INVALID, 404 USER_NOT_FOUND/ORDER_NOT_FOUND/DELIVERY_NOT_FOUND/FILE_NOT_FOUND, 409 DUPLICATE_RESOURCE, 413 UPLOAD_TOO_LARGE, 415 UPLOAD_TYPE_NOT_ALLOWED y 503 DATABASE_UNAVAILABLE/UPLOAD_STORAGE_UNAVAILABLE/UPLOAD_BUSY. JSON inválido y errores del parser también mantienen ese contrato. No se envían stacks ni causas técnicas; una falla inesperada responde 500 INTERNAL_ERROR. En descargas ya iniciadas, Express cierra/delega el stream si ocurre un error después de enviar headers.
+
+## Winston, health y producción
+
+Winston centralizado usa fatal → error → warning → info → http → debug. **error.log** contiene error/fatal; **combined.log** contiene actividad y errores según LOG_LEVEL. Ambos rotan a 5 MiB y hasta cinco archivos cada uno. La consola del logger solo se habilita en **development**. Test es silencioso por defecto. Los errores de arranque pueden emitir un diagnóstico por stderr para explicar por qué no inició.
+
+Producción usa LOG_LEVEL=info y archivos en LOG_DIR; el volumen de logs de Compose los conserva. No se registran bodies, headers, emails ni credenciales; se filtran claves sensibles y URI de MongoDB. Cada respuesta incluye X-Request-Id y los logs HTTP usan la ruta completa sin query. Los archivos de log no se versionan ni entran en la imagen.
+
+`GET /health` es liveness, con Cache-Control: no-store:
 
 ```json
 {"status":"ok","environment":"production","uptime":42,"timestamp":"2026-11-28T22:00:00.000Z"}
 ```
 
-`uptime` está expresado en segundos desde el inicio del proceso; `timestamp` es UTC. La respuesta lleva `Cache-Control: no-store` y no expone URI, credenciales, rutas del sistema ni variables completas. Es un check de **liveness del proceso HTTP**: no comprueba la disponibilidad actual de MongoDB después del arranque.
+Uptime está en segundos y timestamp en UTC. No muestra secretos ni comprueba la conectividad actual de MongoDB después del arranque.
 
-| Endpoint | Desarrollo / test | Producción y criterio |
+| Endpoint interno | Desarrollo/test | Producción |
 | --- | --- | --- |
-| `/api/mocks/*` | Según MOCKS_ENABLED; seed requiere además MOCK_SEED_ENABLED=true | Siempre 404, incluso con flags true: evitar generación y escritura de datos de prueba |
-| `/api/logger-test` | Según LOGGER_TEST_ENABLED | Siempre 404, incluso con flag true: evitar ruido y pruebas de fallos simulados |
-| `/api/docs/` y `/api/docs.json` | Disponibles | Disponibles para documentar y probar la pre-entrega; el contrato activo omite mocks y logger test |
-| `/health` | Disponible | Disponible; solo información operacional mínima |
+| Mocks y seed | Según flags; seed requiere habilitación explícita | Siempre 404, incluso con flags true |
+| Logger test | Según LOGGER_TEST_ENABLED | Siempre 404, incluso con flag true |
+| Swagger UI y OpenAPI | Disponibles | Disponibles; omiten mocks/logger deshabilitados |
 
-El bloqueo de mocks/logger se aplica tanto en la configuración como en Express. Swagger permite ejecutar operaciones con **Try it out**; esta API académica no tiene autenticación. Mantener la demostración en un entorno controlado. Para un despliegue público con datos reales, incorporar autenticación/autorización; ocultar Swagger por sí solo no protege los endpoints de negocio.
+El bloqueo se aplica en configuración y Express. Esta API académica **no tiene autenticación/autorización**: los documentos son privados frente a rutas estáticas y rutas de otra entidad, pero no existe identidad del solicitante. Ejecutar con datos de prueba en un entorno controlado. Para datos reales y exposición pública, implementar acceso autenticado/autorizado; ocultar Swagger no protege las operaciones.
 
-## Performance aplicada
+## Performance
 
-- Usuarios, productos, pedidos y entregas usan `page` y `limit`: default **20**, máximo **100**, página 1–100000. Cero, negativos, decimales, parámetros repetidos y límites superiores responden 400. No hay modo de listar una colección completa sin límite.
-- Pedidos, entregas y productos aceptan `status` como filtro de igualdad validado contra sus enums. No se pasa una query arbitraria del cliente a MongoDB.
-- Los repositorios consultan registros activos (`deletedAt: null`), proyectan campos públicos, ordenan por `_id`, aplican skip/limit y usan `lean()`; los listados tienen `maxTimeMS=5000`.
-- Hay índices compuestos `{deletedAt, _id}` y, donde corresponde, `{deletedAt, status, _id}` para listado/filtro/orden. Las pruebas consultan MongoDB real y verifican el uso de índices para pedidos/entregas.
-- JSON limitado a **100 KiB**; pedidos limitados a **100 ítems**, con descripciones y direcciones de longitud acotada en service y modelo. Se conservan respuestas `{data: [...]}` sin consultas extra de total ni populate de colecciones completas.
-- Los mocks permanecen acotados: previews de 1–1000 y seed de 1–100 por entidad, default 10. No existen en producción.
-- Las operaciones de archivos por solicitud son asíncronas y usan streams. No se agregan lecturas/escrituras sincrónicas en los handlers. El mkdir del logger ocurre solo en configuración/inicio cuando se habilitan archivos.
-- HTTP tiene `requestTimeout=60s`, `headersTimeout=10s` y keep-alive de 5s. El cierre por SIGINT/SIGTERM deja de aceptar solicitudes, cierra MongoDB y vacía el logger, con límite de 10s.
+- Listados de usuarios, productos, envíos, entregas y adjuntos: page/limit, default 20 y máximo 100, con validación de enteros y parámetros repetidos. No hay listados sin límite.
+- Productos, envíos y entregas aceptan status validado. Las queries del cliente no se pasan directamente a MongoDB.
+- Proyecciones públicas, lean(), orden por _id, skip/limit y maxTimeMS=5000 para listados. Índices compuestos por deletedAt/_id y deletedAt/status/_id; adjuntos indexados por ownerType/ownerId/_id.
+- JSON limitado a 100 KiB; envíos de hasta 100 ítems; textos y direcciones acotados. No se incluyen archivos binarios ni arrays de adjuntos en respuestas de listados.
+- Archivos con streams, límites y concurrencia compartida. No se hacen lecturas/escrituras sincrónicas en handlers; el mkdir del logger ocurre solo en configuración/inicio.
+- Request timeout 60s, headers timeout 10s y keep-alive 5s. Cierre por SIGINT/SIGTERM con drenaje HTTP, MongoDB/logger y límite de 10s.
 
-Ejemplos:
+Skip es suficiente para esta entrega; las páginas profundas siguen siendo costosas. Para una colección muy grande, migrar a cursor según mediciones. El almacenamiento local requiere capacidad y retención operativa; los límites por archivo no sustituyen una cuota de disco.
 
-```powershell
-curl.exe 'http://localhost:3000/api/users?page=2&limit=20'
-curl.exe 'http://localhost:3000/api/orders?status=PENDING&limit=20'
-curl.exe 'http://localhost:3000/api/deliveries?status=DELIVERED&limit=10'
-```
+## Docker y Docker Compose
 
-En Linux/macOS usar `curl`. La paginación con skip es suficiente para esta entrega; en colecciones muy grandes, las páginas profundas siguen siendo costosas. El siguiente paso sería paginación por cursor, según mediciones reales. Los índices no eliminan ese costo.
-
-## Archivos con Multer
-
-`POST /api/uploads/validate` recibe **un archivo** en el campo multipart `file`, sin otros campos. Puede probarse desde Swagger o con:
-
-```powershell
-curl.exe -F 'file=@C:/ruta/comprobante.pdf;type=application/pdf' http://localhost:3000/api/uploads/validate
-```
-
-Se admiten **PNG, JPEG y PDF**, máximo **5 MiB por archivo** y **4 cargas simultáneas por proceso**. Se controlan cantidad de archivos, campos y partes; se comprueban extensión, MIME y firma básica del contenido, y se calcula SHA-256 con streams. Los nombres del cliente nunca se usan como rutas de disco.
-
-El archivo se escribe en una carpeta privada aleatoria dentro del temporal del sistema (`os.tmpdir()`, `/tmp` en la imagen), **fuera del repositorio**, y se elimina antes de responder tanto en éxito como en error. No se publica como contenido estático. La respuesta es `{data:{contentType,size,sha256,stored:false}}`.
-
-**Criterio de almacenamiento:** es una carga para validar y obtener una huella; no guarda adjuntos de pedidos ni promete recuperarlos. No existe descarga ni URL permanente. Para conservar comprobantes, integrar almacenamiento de objetos con permisos, retención y referencias en MongoDB antes de ofrecer esa funcionalidad. Una firma básica no sustituye un antivirus ni la validación completa del formato.
-
-Los errores pasan por el mismo middleware central: **400 UPLOAD_INVALID**, **413 UPLOAD_TOO_LARGE**, **415 UPLOAD_TYPE_NOT_ALLOWED** y **503 UPLOAD_BUSY**, sin rutas internas ni stacks. Las pruebas verifican limpieza en éxito, rechazos y fallos del procesamiento. Una terminación forzada puede omitir el finally; el tmpfs de Compose descarta esos temporales al detener el contenedor. En ejecución local, aplica además la limpieza del temporal del sistema operativo.
-
-## Logs y archivos que no deben subirse
-
-Winston usa `fatal → error → warning → info → http → debug`, con timestamp, nivel y metadatos. En producción, `LOG_LEVEL=info` evita logs HTTP por solicitud y debug; los logs salen por stdout/stderr para que los recolecte la plataforma. No se registran bodies, headers, contraseñas ni emails; se ocultan claves sensibles y URI de MongoDB. Cada respuesta incluye `X-Request-Id`.
-
-En desarrollo se conserva `logs/error.log` para error/fatal, con rotación de 5 MiB y hasta 5 archivos. `LOG_FILE_ENABLED=true` habilita este transporte si se necesita; `LOG_LEVEL=fatal` también restringe el archivo a fatal. En el contenedor usar stdout/stderr o montar un volumen externo escribible para LOG_DIR. Compose rota los logs de Docker a 10 MiB y hasta 3 archivos por servicio.
-
-`.gitignore` excluye dependencias, `.env` y variantes reales, logs generados, uploads, coverage y temporales; solo se versionan plantillas `.env*.example`, código y lockfile. No subir credenciales de Atlas, claves privadas ni `.npmrc` con tokens. `.dockerignore` excluye además `.git`, configuración local, tests, documentación y archivos de trabajo; el Dockerfile copia exclusivamente manifests y `src/`, sin secretos ni uploads.
-
-## Docker: construir y ejecutar
-
-Requisito: Docker Engine o Docker Desktop con contenedores Linux. La imagen usa **node:24-bookworm-slim**, instala solo dependencias de producción con `npm ci --omit=dev`, ejecuta como usuario `node`, expone **3000** y tiene HEALTHCHECK sobre `/health` que respeta PORT. Ejecuta `node src/server.js`, el mismo comando de `npm start`, para que Node reciba SIGTERM directamente.
-
-### Opción rápida: Compose con MongoDB
+Requiere Docker Engine/Desktop con contenedores Linux y Compose. El **Dockerfile multi-stage** instala dependencias de producción en `dependencies` y copia solo manifests, node_modules de producción y src al stage `runtime`. Usa node:24-bookworm-slim, usuario node, puerto 3000, directorios escribibles y HEALTHCHECK que respeta PORT. Ejecuta `node src/server.js`, el mismo script de npm start, para recibir SIGTERM directamente.
 
 ```powershell
 Copy-Item .env.docker.example .env.docker
-docker compose up --build -d
+docker compose up --build -d --wait
 docker compose ps
 curl.exe http://localhost:3000/health
-curl.exe 'http://localhost:3000/api/users?limit=20'
 docker compose logs --tail 50 api
 ```
 
-En Linux/macOS usar `cp` y `curl`. Abrir [Swagger](http://localhost:3000/api/docs/). Compose carga `.env.docker` desde el host; ese archivo no entra en la imagen. Espera el health check de MongoDB, guarda su base en el volumen `mongo-data`, no publica el puerto de MongoDB y publica la API solo en `127.0.0.1:3000` para la demostración. Usa un tmpfs de 32 MiB para los uploads y un init para recoger procesos.
+En Linux/macOS usar cp/curl. Si el entorno trae Compose v1, el comando equivalente es `docker-compose up --build -d` (la opción --wait pertenece a Compose v2). Swagger queda en [localhost:3000/api/docs/](http://localhost:3000/api/docs/).
 
-La base de Compose es una instancia local aislada sin autenticación. Para producción usar una instancia protegida (por ejemplo Atlas), configurar la URI mediante el entorno del despliegue y publicar la API mediante la red/TLS de la plataforma. Compose es la receta reproducible de prueba, no una configuración de base pública.
+`docker-compose.yml` levanta API y MongoDB. La API espera el healthcheck de MongoDB; solo publica la API en 127.0.0.1:3000 y no publica MongoDB. `.env.docker` es externo a la imagen. Los volúmenes mongo-data, uploads-data y logs-data conservan base, documentos y logs; /tmp usa tmpfs de 32 MiB. Los registros propios de Docker rotan a 10 MiB y tres archivos.
 
-Detener sin eliminar datos: `docker compose down`. `docker compose down -v` **elimina la base de prueba**. Si se cambia PORT, también se debe ajustar el mapeo `HOST:CONTENEDOR` en `compose.yaml`.
+La instancia MongoDB de Compose no tiene autenticación y está aislada para la demostración local. Para producción real, usar una base protegida, configurar su URI, TLS/red y los respaldos correspondientes. `docker compose down` detiene y conserva los volúmenes. **`docker compose down -v` borra base, adjuntos y logs de esa instalación.**
 
-### Imagen y contenedor por separado
+Construir y ejecutar por separado:
 
 ```powershell
-docker build -t shipnow:modulo8 .
+docker build -t shipnow:final .
 Copy-Item .env.production.example .env.production
 ```
 
-Completar MONGODB_URI en `.env.production` con una base accesible **desde el contenedor**, y ejecutar:
+Completar MONGODB_URI en `.env.production` con una base accesible desde el contenedor, y ejecutar:
 
 ```powershell
-docker run -d --init --name shipnow --env-file .env.production -p 127.0.0.1:3000:3000 --tmpfs /tmp:rw,noexec,nosuid,size=32m,mode=1777 --log-opt max-size=10m --log-opt max-file=3 shipnow:modulo8
+docker run -d --init --name shipnow --env-file .env.production -p 127.0.0.1:3000:3000 -v shipnow-uploads:/var/lib/shipnow/uploads -v shipnow-logs:/var/log/shipnow --tmpfs /tmp:rw,noexec,nosuid,size=32m,mode=1777 shipnow:final
 curl.exe http://localhost:3000/health
-curl.exe 'http://localhost:3000/api/orders?limit=20'
-docker logs --tail 50 shipnow
+docker exec shipnow sh -c 'tail -n 20 /var/log/shipnow/combined.log'
 docker stop --time 15 shipnow
 docker rm shipnow
 ```
 
-`localhost` dentro del contenedor apunta al propio contenedor. Para MongoDB del host en Docker Desktop, usar `mongodb://host.docker.internal:27017/shipnow`; para Linux puede requerirse `--add-host=host.docker.internal:host-gateway` y configurar MongoDB para aceptar esa conexión. Para Atlas usar su URI real y habilitar la conectividad correspondiente. El hostname `mongo` de la plantilla Docker solo se resuelve en la red de Compose.
+`localhost` dentro del contenedor refiere al propio contenedor. En Docker Desktop, para MongoDB del host puede usarse host.docker.internal; en Linux puede requerirse --add-host=host.docker.internal:host-gateway y configurar el acceso de MongoDB. `mongo` solo se resuelve en la red de Compose. También se pueden inyectar variables desde la plataforma o con -e.
 
-La plataforma también puede inyectar las variables directamente, o se pueden pasar con `-e`. Ejemplo de puerto alternativo: agregar `-e PORT=3100` y reemplazar el mapeo por `-p 127.0.0.1:3100:3100`; health y Swagger se prueban en localhost:3100. EXPOSE es informativo: el mapeo debe coincidir con PORT.
+Para otro puerto, agregar `-e PORT=3100` y cambiar el mapeo por `-p 127.0.0.1:3100:3100`; en Compose modificar tanto PORT como ports. EXPOSE es informativo y no modifica el mapeo.
 
-## Pruebas y validación
-
-Sin `.env` ni una base propia:
+## Tests: npm test
 
 ```powershell
-$env:NODE_ENV='test'
-npm run check
+npm ci
 npm test
-npm run test:integration
 ```
 
-En Linux/macOS: `export NODE_ENV=test` antes de los comandos. `npm test` ejecuta únicamente `test/*.test.js`; `npm run test:integration` ejecuta únicamente `integration/*.integration.js`. Las pruebas HTTP usan Supertest; Swagger Parser valida el contrato OpenAPI. `check` revisa sintaxis y separación de capas.
+**npm test ejecuta todas las suites**: regresión unitaria/HTTP, funcional con **Mocha + Chai + Supertest**, e integración. No requiere un .env real ni una base propia. `tests/support/env.js` fuerza el entorno test sin leer .env; las suites que acceden a la base crean MongoDB 7.0.24 efímero con un nombre independiente y un directorio temporal propio. No usan ni modifican la base de ShipNow. La primera ejecución puede descargar el binario de MongoDB y requiere permitir procesos locales.
 
-Integración usa MongoDB **7.0.24 efímero**, standalone y replica set, sin modificar la base propia. La primera ejecución puede descargar el binario. Comprueba CRUD de pedidos/entregas, referencias, índices únicos, transacciones/limpieza de mocks y paginación/filtros HTTP sobre colecciones de 125 registros. También comprueba que 101 ítems de pedido se rechacen sin escribir.
+Comandos individuales: `npm run test:unit`, `npm run test:functional`, `npm run test:integration`. `npm run check` verifica sintaxis y separación de capas. La configuración Mocha está en `.mocharc.json`; las pruebas funcionales están en tests/.
 
-Las pruebas de producción cubren fail-fast por variables faltantes, nivel de log, health sin secretos y bloqueo de mocks/logger. Multer se prueba con archivos permitidos, tamaño excedido, MIME/extensión/firma inválidos, múltiples archivos, campos extra, multipart incompleto, concurrencia y limpieza.
+Cobertura funcional: creación/consulta/actualización de envío, tracking y baja lógica; usuarios/productos/entregas; casos de error; mocks/seed; health; Swagger UI/assets/contrato; documentos y comprobantes con metadatos reales, descarga, eliminación, propietario incorrecto, archivo faltante, firma/MIME/extensión/tamaño/campos inválidos y fallos de almacenamiento. También se prueban concurrencia global, limpieza, compensación si falla MongoDB, filtrado/rotación de logs, configuración fail-fast y bloqueo de endpoints internos. Integración verifica transacciones y compensación de mocks, índices y paginación sobre colecciones de 125 registros.
 
-GitHub Actions (`.github/workflows/test.yml`) ejecuta esos comandos y luego construye/arranca la imagen con MongoDB aislado: verifica ausencia de `.env`/`.git`/uploads y dependencias de testing, usuario sin root, inicio fallido sin URI, health en **3100**, Swagger y assets, CRUD principal, paginación, uploads, endpoints internos bloqueados, HEALTHCHECK Docker y cierre con SIGTERM. Se puede consultar el resultado en [Actions](https://github.com/alang26a-eng/ShipNow/actions).
+GitHub Actions ejecuta check y npm test, luego build real de Docker, inicio sin URI rechazado, ejecución con MongoDB en puerto 3100, health/Swagger, flujo principal, tracking y archivos persistidos. Reinicia la API y verifica que el comprobante siga disponible; comprueba HEALTHCHECK y cierre por SIGTERM. Finalmente valida y levanta el **Docker Compose real** con sus volúmenes y ejecuta el mismo flujo en puerto 3000.
 
-## API y continuidad de módulos
+## Archivos excluidos y criterios de entrega
 
-Flujo de negocio: **Router → Controller → Service → Repository → Model**. Se conservan el diccionario de códigos, AppError, el middleware único de errores, Winston, mocks y OpenAPI. Los errores mantienen `{status:"error",error:{code,message,details}}`, sin causas técnicas públicas. Las operaciones de archivos reutilizan el mismo contrato.
+No subir node_modules, .env real ni variantes, logs generados, uploads locales, coverage, temporales, claves privadas ni .npmrc con tokens. `.gitignore` permite únicamente las plantillas `.env*.example`. No hay archivos de uploads versionados. `.dockerignore` excluye esos archivos, .git, tests, documentación y carpetas de trabajo; el Dockerfile además limita las copias a lo necesario.
 
-| Método | Ruta |
+| Criterio | Evidencia en el repo |
 | --- | --- |
-| GET / POST | `/api/users`, `/api/products`, `/api/orders`, `/api/deliveries` |
-| GET / PATCH | `/api/users/:id`, `/api/products/:id`, `/api/orders/:id`, `/api/deliveries/:id` |
-| DELETE | `/api/users/:id`, `/api/products/:id` (baja lógica; 204) |
-| POST | `/api/uploads/validate` |
-| GET | `/health`, `/api/docs/`, `/api/docs.json` |
-| GET | `/api/mocks/users`, `/drivers`, `/orders`, `/deliveries`, `/scenario` (bajo `/api/mocks`) |
-| POST | `/api/mocks/seed?resource=all&qty=5` (solo desarrollo/test habilitado) |
-| GET | `/api/logger-test` (solo desarrollo/test habilitado) |
+| Arquitectura por capas | routes/controllers/services/repositories/models y check de imports |
+| Mocks consistentes | constantes, generador, service/repository y pruebas funcionales |
+| Errores globales | AppError, clases de dominio, diccionario y middleware único |
+| Winston | error.log, combined.log, consola de desarrollo, rotación y redacción |
+| Swagger | /api/docs, schemas y operaciones ajustadas al entorno |
+| Testing funcional | Mocha/Chai/Supertest, base independiente y npm test |
+| Multer | documentos/comprobantes, metadatos File en MongoDB, tipos y límites |
+| Performance/producción | env validado, health, paginación, índices y bloqueo de rutas internas |
+| Docker | multi-stage, .dockerignore, Compose con MongoDB/healthcheck y volúmenes |
 
-Para probar el flujo en Swagger: crear un usuario, crear un pedido con su `_id` como `user` y crear una entrega con el `_id` del pedido como `order`. Para asignarla, crear un usuario con rol DRIVER y actualizar la entrega con `driver` y `status=ASSIGNED`. DELIVERED requiere además `deliveredAt` ISO. Una entrega por pedido; los estados de pedido y entrega no se sincronizan automáticamente ni hay máquina de transiciones.
-
-El seed usa `qty` y `resource` por query, no recibe entidades en el body y siempre agrega un lote nuevo. En replica set usa transacción; en standalone usa compensación por IDs del lote, sin garantizar atomicidad ante corte del proceso. Más detalles del CRUD inicial: [Módulo 1](docs/modulo-1.md).
-
-Referencias: [Docker para Node.js](https://docs.docker.com/guides/nodejs/), [Multer](https://expressjs.com/en/resources/middleware/multer/), [manejo de errores Express](https://expressjs.com/en/guide/error-handling/) y [Node --env-file](https://nodejs.org/api/cli.html#--env-filefile).
+Referencias: [Mocha](https://mochajs.org/), [Multer](https://expressjs.com/en/resources/middleware/multer/), [Docker multi-stage](https://docs.docker.com/build/building/multi-stage/) y [manejo de errores Express](https://expressjs.com/en/guide/error-handling/).
